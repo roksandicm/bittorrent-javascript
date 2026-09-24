@@ -26,11 +26,11 @@ function decodeBencode(bencodedValue) {
       if(elementi[0] == "i")
       {
         const krajBroja = elementi.indexOf("e")
-        const neparsiraniBroj = elementi.slice(0, krajBroja)
+        const neparsiraniBroj = elementi.slice(1, krajBroja)
         const broj = parseInt(neparsiraniBroj)
         razdvojeniElementi.push(broj)
         elementi = elementi.slice(krajBroja + 1)
-      }else
+      }else if(!isNaN(parseInt(elementi[0])))
       {
         const pocetakStringa = elementi.indexOf(":")
         const duzinaNeparsirana = elementi.slice(0, pocetakStringa)
@@ -39,6 +39,41 @@ function decodeBencode(bencodedValue) {
         razdvojeniElementi.push(trazeniString)
         elementi = elementi.slice(pocetakStringa + duzinaStringa + 1)
       }
+    }
+    return razdvojeniElementi
+  }
+  else if(bencodedValue[0] == 'd' && bencodedValue[bencodedValue.length - 1] == 'e')
+  {
+    // 3:foo3:bar5:helloi52e
+    const razdvojeniElementi = []
+    let elementi = bencodedValue.slice(1, -1)
+    while(elementi.includes(":") || elementi.includes("i"))
+    {
+      const pocetakKljuca = elementi.indexOf(":")
+      const duzinaKljuca = parseInt(elementi.slice(0, pocetakKljuca))
+      const krajKljuca = pocetakKljuca + duzinaKljuca + 1
+      const kljuc = elementi.slice(pocetakKljuca+1, krajKljuca)
+      
+      elementi = elementi.slice(krajKljuca)
+      let vrednost
+      if(elementi[0] == "i")
+      {
+        const krajBroja = elementi.indexOf("e")
+        const neparsiraniBroj = elementi.slice(1, krajBroja)
+        const broj = parseInt(neparsiraniBroj)
+        vrednost = broj
+        elementi = elementi.slice(krajBroja + 1)
+      }else if(!isNaN(parseInt(elementi[0])))
+      {
+        const pocetakStringa = elementi.indexOf(":")
+        const duzinaNeparsirana = elementi.slice(0, pocetakStringa)
+        const duzinaStringa = parseInt(duzinaNeparsirana)
+        const trazeniString = elementi.slice(pocetakStringa+1, pocetakStringa + duzinaStringa + 1)
+        vrednost = trazeniString
+        elementi = elementi.slice(pocetakStringa + duzinaStringa + 1)
+      }
+
+      razdvojeniElementi.push({[kljuc]: vrednost})
     }
     return razdvojeniElementi
   }
