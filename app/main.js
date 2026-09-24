@@ -16,6 +16,32 @@ function decodeBencode(bencodedValue) {
   {
     return +bencodedValue.slice(1, -1)
   }
+  else if(bencodedValue[0] == 'l' && bencodedValue[bencodedValue.length - 1] == 'e')
+  {
+    const razdvojeniElementi = []
+    let elementi = bencodedValue.slice(1, -1)
+    while (elementi.includes(":") || elementi.includes("i"))
+    {
+      // l5:helloi52ee
+      if(elementi[0] == "i")
+      {
+        const krajBroja = elementi.indexOf("e")
+        const neparsiraniBroj = elementi.slice(0, krajBroja)
+        const broj = parseInt(neparsiraniBroj)
+        razdvojeniElementi.push(broj)
+        elementi = elementi.slice(krajBroja + 1)
+      }else
+      {
+        const pocetakStringa = elementi.indexOf(":")
+        const duzinaNeparsirana = elementi.slice(0, pocetakStringa)
+        const duzinaStringa = parseInt(duzinaNeparsirana)
+        const trazeniString = elementi.slice(pocetakStringa+1, pocetakStringa + duzinaStringa + 1)
+        razdvojeniElementi.push(trazeniString)
+        elementi = elementi.slice(pocetakStringa + duzinaStringa + 1)
+      }
+    }
+    return razdvojeniElementi
+  }
   else {
     throw new Error("Only strings are supported at the moment");
   }
