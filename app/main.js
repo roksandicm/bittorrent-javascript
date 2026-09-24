@@ -73,7 +73,7 @@ function decodeBencode(bencodedValue) {
         elementi = elementi.slice(pocetakStringa + duzinaStringa + 1)
       }
 
-      razdvojeniElementi.push({[kljuc]: vrednost})
+      razdvojeniElementi.push({kljuc:vrednost})
     }
     return razdvojeniElementi
   }
