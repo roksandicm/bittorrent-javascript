@@ -99,16 +99,6 @@ function decodeBencode(bencodedValue) {
   }
 }
 
-function info(bencodedValue)
-{
-  povrat = []
-  for(c in bencodedValue)
-  {
-    console.log(String.fromCharCode(c))
-  }
-  return "gas"
-}
-
 function main() {
   const command = process.argv[2];
 
