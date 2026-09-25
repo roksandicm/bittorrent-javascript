@@ -1,85 +1,112 @@
 const process = require("process");
 const util = require("util");
+const fs = require("fs")
 
 // Examples:
 // - decodeBencode("5:hello") -> "hello"
 // - decodeBencode("10:hello12345") -> "hello12345"
 function decodeBencode(bencodedValue) {
-  // Check if the first character is a digit
-  if (!isNaN(bencodedValue[0])) {
-    const firstColonIndex = bencodedValue.indexOf(":");
-    if (firstColonIndex === -1) {
-      throw new Error("Invalid encoded value");
-    }
-    return bencodedValue.substr(firstColonIndex + 1);
-  }else if(bencodedValue[0] == 'i' && bencodedValue[bencodedValue.length - 1] == 'e')
-  {
-    return +bencodedValue.slice(1, -1)
-  }
-  else if(bencodedValue[0] == 'l' && bencodedValue[bencodedValue.length - 1] == 'e')
-  {
-    const razdvojeniElementi = []
-    let elementi = bencodedValue.slice(1, -1)
-    while (elementi.includes(":") || elementi.includes("i"))
-    {
-      // l5:helloi52ee
-      if(elementi[0] == "i")
-      {
-        const krajBroja = elementi.indexOf("e")
-        const neparsiraniBroj = elementi.slice(1, krajBroja)
-        const broj = parseInt(neparsiraniBroj)
-        razdvojeniElementi.push(broj)
-        elementi = elementi.slice(krajBroja + 1)
-      }else if(!isNaN(parseInt(elementi[0])))
-      {
-        const pocetakStringa = elementi.indexOf(":")
-        const duzinaNeparsirana = elementi.slice(0, pocetakStringa)
-        const duzinaStringa = parseInt(duzinaNeparsirana)
-        const trazeniString = elementi.slice(pocetakStringa+1, pocetakStringa + duzinaStringa + 1)
-        razdvojeniElementi.push(trazeniString)
-        elementi = elementi.slice(pocetakStringa + duzinaStringa + 1)
-      }
-    }
-    return razdvojeniElementi
-  }
-  else if(bencodedValue[0] == 'd' && bencodedValue[bencodedValue.length - 1] == 'e')
-  {
-    // 3:foo3:bar5:helloi52e
-    const razdvojeniElementi = []
-    let elementi = bencodedValue.slice(1, -1)
-    while(elementi.includes(":") || elementi.includes("i"))
-    {
-      const pocetakKljuca = elementi.indexOf(":")
-      const duzinaKljuca = parseInt(elementi.slice(0, pocetakKljuca))
-      const krajKljuca = pocetakKljuca + duzinaKljuca + 1
-      const kljuc = elementi.slice(pocetakKljuca+1, krajKljuca)
-      
-      elementi = elementi.slice(krajKljuca)
-      let vrednost
-      if(elementi[0] == "i")
-      {
-        const krajBroja = elementi.indexOf("e")
-        const neparsiraniBroj = elementi.slice(1, krajBroja)
-        const broj = parseInt(neparsiraniBroj)
-        vrednost = broj
-        elementi = elementi.slice(krajBroja + 1)
-      }else if(!isNaN(parseInt(elementi[0])))
-      {
-        const pocetakStringa = elementi.indexOf(":")
-        const duzinaNeparsirana = elementi.slice(0, pocetakStringa)
-        const duzinaStringa = parseInt(duzinaNeparsirana)
-        const trazeniString = elementi.slice(pocetakStringa+1, pocetakStringa + duzinaStringa + 1)
-        vrednost = trazeniString
-        elementi = elementi.slice(pocetakStringa + duzinaStringa + 1)
-      }
 
-      razdvojeniElementi.push({kljuc:vrednost})
+  function decodeInt()
+  {
+    const krajBroja = bencodedValue.indexOf("e")
+    const neparsiraniBroj = bencodedValue.slice(1, krajBroja)
+    const broj = parseInt(neparsiraniBroj)
+    bencodedValue = bencodedValue.slice(krajBroja + 1)
+    return broj
+  }
+
+  function decodeString()
+  {
+    const pocetakStringa = bencodedValue.indexOf(":")
+    const duzinaNeparsirana = bencodedValue.slice(0, pocetakStringa)
+    const duzinaStringa = parseInt(duzinaNeparsirana)
+    const trazeniString = bencodedValue.slice(pocetakStringa+1, pocetakStringa + duzinaStringa + 1)
+    bencodedValue = bencodedValue.slice(pocetakStringa + duzinaStringa + 1)
+    return trazeniString
+  }
+
+  function decodeList()
+  {
+    const razdvojeniElementi = []
+    bencodedValue = bencodedValue.slice(1)
+    while (bencodedValue[0] !== "e")
+    {
+      if(bencodedValue[0] === "i")
+      {
+        razdvojeniElementi.push(decodeInt())
+      }else if(!isNaN(parseInt(bencodedValue[0])))
+      {
+        razdvojeniElementi.push(decodeString())
+      }else if(bencodedValue[0] === "l")
+      {
+        razdvojeniElementi.push(decodeList())
+      }else if(bencodedValue[0] === "d")
+      {
+        razdvojeniElementi.push(decodeDict())
+      }else
+      {
+        throw new Error("Invalid bencoded value")
+      }
     }
+
+    bencodedValue = bencodedValue.slice(1)
+
     return razdvojeniElementi
   }
-  else {
-    throw new Error("Only strings are supported at the moment");
+
+  function decodeDict()
+  {
+    const razdvojeniElementi = {}
+    bencodedValue = bencodedValue.slice(1)
+    while (bencodedValue[0] !== "e")
+    {
+      const kljuc = decodeString()
+
+      if(bencodedValue[0] === "i")
+      {
+        razdvojeniElementi[kljuc] = decodeInt()
+      }else if(!isNaN(parseInt(bencodedValue[0])))
+      {
+        razdvojeniElementi[kljuc] = decodeString()
+      }else if(bencodedValue[0] === "l")
+      {
+        razdvojeniElementi[kljuc] = decodeList()
+      }else if(bencodedValue[0] === "d")
+      {
+        razdvojeniElementi[kljuc] = decodeDict()
+      }else
+      {
+        throw new Error("Invalid bencoded value")
+      }
+    }
+
+    bencodedValue = bencodedValue.slice(1)
+
+    return razdvojeniElementi
   }
+
+  if (bencodedValue[0] === "i") {
+  return decodeInt()
+  } else if (bencodedValue[0] === "l") {
+    return decodeList()
+  } else if (bencodedValue[0] === "d") {
+    return decodeDict()
+  } else if (!isNaN(parseInt(bencodedValue[0]))) {
+    return decodeString()
+  } else {
+    throw new Error("Invalid bencoded value")
+  }
+}
+
+function info(bencodedValue)
+{
+  povrat = []
+  for(c in bencodedValue)
+  {
+    console.log(String.fromCharCode(c))
+  }
+  return "gas"
 }
 
 function main() {
@@ -95,7 +122,13 @@ function main() {
     // In JavaScript, there's no need to manually convert bytes to string for printing
     // because JS doesn't distinguish between bytes and strings in the same way Python does.
     console.log(JSON.stringify(decodeBencode(bencodedValue)));
-  } else {
+  } else if (command === "info") {
+		const file = fs.readFileSync(process.argv[3], { encoding: "latin1" })
+		const data = decodeBencode(file)
+    console.log(data.announce)
+    console.log(data.info.length)
+	}
+   else {
     throw new Error(`Unknown command ${command}`);
   }
 }
