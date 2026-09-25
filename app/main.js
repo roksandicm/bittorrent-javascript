@@ -1,6 +1,14 @@
-const process = require("process");
-const util = require("util");
-const fs = require("fs")
+import process from "node:process"
+import util from "node:util"
+import fs from "node:fs"
+import bencode from "bencode"
+import sha1 from "crypto-js/sha1.js"
+
+function encodeBencode(input)
+{
+  let povratnaVrednost = ""
+
+}
 
 // Examples:
 // - decodeBencode("5:hello") -> "hello"
@@ -115,8 +123,13 @@ function main() {
   } else if (command === "info") {
 		const file = fs.readFileSync(process.argv[3], { encoding: "latin1" })
 		const data = decodeBencode(file)
-    console.log(data.announce)
-    console.log(data.info.length)
+    const info = data.info
+    encodeBencode(info)
+    console.log(info)
+    // if(file.constructor == Object)
+    // {
+    //   console.log("GAS")
+    // }
 	}
    else {
     throw new Error(`Unknown command ${command}`);
