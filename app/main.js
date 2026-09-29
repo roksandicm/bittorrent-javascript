@@ -2,12 +2,80 @@ import process from "node:process"
 import util from "node:util"
 import fs from "node:fs"
 import bencode from "bencode"
-import sha1 from "crypto-js/sha1.js"
+import crypto from 'node:crypto'; 
 
 function encodeBencode(input)
 {
-  let povratnaVrednost = ""
+  let output = ""
+  function encodeInt(element)
+  {
+    output = output + `i${element}e`
+  }
 
+  function encodeString(element)
+  {
+    output = output + `${element.length}:${element}`
+  }
+
+  function encodeList(element)
+  {
+    output = output + 'l'
+    element.forEach(el => {
+      if(Number.isInteger(el))
+      {
+        encodeInt(el)
+      }else if(typeof el === 'string')
+      {
+        encodeString(el)
+      }else if(Array.isArray(el))
+      {
+        encodeList(el)
+      }else if(typeof el === 'object' && el !== null && !Array.isArray(el))
+      {
+        encodeDict(el)
+      }
+    });
+    output = output + 'e'
+  }
+
+  function encodeDict(element)
+  {
+    output = output + 'd'
+    for (const [key, value] of Object.entries(element)) 
+    {
+      encodeString(key)
+      if(Number.isInteger(value))
+      {
+        encodeInt(value)
+      }else if(typeof value === 'string')
+      {
+        encodeString(value)
+      }else if(Array.isArray(value))
+      {
+        encodeList(value)
+      }else if(typeof value === 'object' && value !== null && !Array.isArray(value))
+      {
+        encodeDict(value)
+      }
+    }
+    output = output + 'e'
+  }
+
+  if(Number.isInteger(input))
+  {
+    encodeInt(input)
+  }else if(typeof input === 'string')
+  {
+    encodeString(input)
+  }else if(Array.isArray(input))
+  {
+    encodeList(input)
+  }else if(typeof input === 'object' && input !== null && !Array.isArray(input))
+  {
+    encodeDict(input)
+  }
+
+  return output
 }
 
 // Examples:
@@ -57,7 +125,6 @@ function decodeBencode(bencodedValue) {
         throw new Error("Invalid bencoded value")
       }
     }
-
     bencodedValue = bencodedValue.slice(1)
 
     return razdvojeniElementi
@@ -88,7 +155,6 @@ function decodeBencode(bencodedValue) {
         throw new Error("Invalid bencoded value")
       }
     }
-
     bencodedValue = bencodedValue.slice(1)
 
     return razdvojeniElementi
@@ -124,12 +190,10 @@ function main() {
 		const file = fs.readFileSync(process.argv[3], { encoding: "latin1" })
 		const data = decodeBencode(file)
     const info = data.info
-    encodeBencode(info)
-    console.log(info)
-    // if(file.constructor == Object)
-    // {
-    //   console.log("GAS")
-    // }
+    const bencodedInfo = encodeBencode(info)
+    const tmpBuff = Buffer.from(bencodedInfo, "binary");
+    const infoHash = crypto.createHash("sha1").update(tmpBuff).digest("hex");
+    console.log(`Tracker URL: ${data.announce}\nLength: ${info.length}\nInfo Hash: ${infoHash}`)
 	}
    else {
     throw new Error(`Unknown command ${command}`);
