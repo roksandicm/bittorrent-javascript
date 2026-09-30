@@ -23,5 +23,4 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Torrent test files ako ih ne želiš u repou
 *.torrent

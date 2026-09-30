@@ -3,6 +3,7 @@ import util from "node:util"
 import fs from "node:fs"
 import bencode from "bencode"
 import crypto from 'node:crypto'; 
+import { arrayBuffer } from "node:stream/consumers";
 
 function encodeBencode(input)
 {
@@ -173,28 +174,81 @@ function decodeBencode(bencodedValue) {
   }
 }
 
-function main() {
-  const command = process.argv[2];
-
-  // You can use print statements as follows for debugging, they'll be visible when running tests.
-  console.error("Logs from your program will appear here!");
-
-  // TODO: Uncomment the code below to pass the first stage
-  if (command === "decode") {
-    const bencodedValue = process.argv[3];
-  
-    // In JavaScript, there's no need to manually convert bytes to string for printing
-    // because JS doesn't distinguish between bytes and strings in the same way Python does.
-    console.log(JSON.stringify(decodeBencode(bencodedValue)));
-  } else if (command === "info") {
-		const file = fs.readFileSync(process.argv[3], { encoding: "latin1" })
-		const data = decodeBencode(file)
+function getTorrentInfo(file)
+{
+const data = decodeBencode(file)
     const info = data.info
     const bencodedInfo = encodeBencode(info)
     const tmpBuff = Buffer.from(bencodedInfo, "binary");
     const infoHash = crypto.createHash("sha1").update(tmpBuff).digest("hex");
-    console.log(`Tracker URL: ${data.announce}\nLength: ${info.length}\nInfo Hash: ${infoHash}`)
-	}
+    const infoBuffer = Buffer.from(info.pieces, 'latin1')
+    let pieceHashes = []
+    for (let i = 0; i < infoBuffer.length; i += 20) 
+    {
+      const pieceHash = infoBuffer.slice(i, i + 20)
+      pieceHashes.push(pieceHash.toString("hex"))
+    }
+    return {
+      trackerURL: data.announce,
+      length: info.length,
+      infoHash: infoHash,
+      pieceLength: info['piece length'],
+      pieceHashes: pieceHashes
+    }
+}
+
+function discoverPeers()
+{
+  const file = fs.readFileSync(process.argv[3], { encoding: "latin1" })
+		const torrentInfo = getTorrentInfo(file)
+
+    let hashZaSlanje = ""
+    for(let i = 0; i < torrentInfo.infoHash.length; i += 2)
+    {
+      const delic = torrentInfo.infoHash.slice(i, i+2)
+      hashZaSlanje += `%${delic}`
+    }
+
+    const params = new URLSearchParams({
+      peer_id: 'StringDuzineDvadeset',
+      port: '6881',
+      uploaded: '0',
+      downloaded: '0',
+      left: torrentInfo.length,
+      compact: '1'
+    })
+
+    const url = torrentInfo.trackerURL + '?' + params.toString() + '&info_hash=' + hashZaSlanje
+    fetch(url)
+    .then(res => res.arrayBuffer())
+    .then(buffer => {
+      const raw = Buffer.from(buffer).toString("latin1")
+      const response = decodeBencode(raw)
+      const peersBuffer = Buffer.from(response.peers, "latin1")
+      let ips = []
+      for (let i = 0; i < peersBuffer.length; i += 6) 
+      {
+        const ip = peersBuffer.slice(i, i + 4)
+        const port = peersBuffer.readUInt16BE(i + 4)
+        ips.push(`${ip[0]}.${ip[1]}.${ip[2]}.${ip[3]}:${port}`)
+      }
+      console.log(ips)
+      return ips
+    })
+    .catch(err => console.log(err))
+}
+
+function main() {
+  const command = process.argv[2];
+
+  if (command === "decode") {
+    const bencodedValue = process.argv[3];
+    console.log(JSON.stringify(decodeBencode(bencodedValue)));
+  } else if (command === "peers") {
+		let ips = []
+    ips = discoverPeers()
+    console.log(ips)
+  }
    else {
     throw new Error(`Unknown command ${command}`);
   }
