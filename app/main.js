@@ -4,6 +4,9 @@ import fs from "node:fs"
 import bencode from "bencode"
 import crypto from 'node:crypto'; 
 import { arrayBuffer } from "node:stream/consumers";
+import net from "node:net"
+import Protocol from 'bittorrent-protocol'
+
 
 function encodeBencode(input)
 {
@@ -176,69 +179,110 @@ function decodeBencode(bencodedValue) {
 
 function getTorrentInfo(file)
 {
-const data = decodeBencode(file)
-    const info = data.info
-    const bencodedInfo = encodeBencode(info)
-    const tmpBuff = Buffer.from(bencodedInfo, "binary");
-    const infoHash = crypto.createHash("sha1").update(tmpBuff).digest("hex");
-    const infoBuffer = Buffer.from(info.pieces, 'latin1')
-    let pieceHashes = []
-    for (let i = 0; i < infoBuffer.length; i += 20) 
-    {
-      const pieceHash = infoBuffer.slice(i, i + 20)
-      pieceHashes.push(pieceHash.toString("hex"))
-    }
-    return {
-      trackerURL: data.announce,
-      length: info.length,
-      infoHash: infoHash,
-      pieceLength: info['piece length'],
-      pieceHashes: pieceHashes
-    }
+  const data = decodeBencode(file)
+  const info = data.info
+  const bencodedInfo = encodeBencode(info)
+  const tmpBuff = Buffer.from(bencodedInfo, "binary");
+  const infoHash = crypto.createHash("sha1").update(tmpBuff).digest("hex");
+  const infoBuffer = Buffer.from(info.pieces, 'latin1')
+  let pieceHashes = []
+  for (let i = 0; i < infoBuffer.length; i += 20) 
+  {
+    const pieceHash = infoBuffer.slice(i, i + 20)
+    pieceHashes.push(pieceHash.toString("hex"))
+  }
+  return {
+    trackerURL: data.announce,
+    length: info.length,
+    infoHash: infoHash,
+    pieceLength: info['piece length'],
+    pieceHashes: pieceHashes
+  }
 }
 
 function discoverPeers()
 {
   const file = fs.readFileSync(process.argv[3], { encoding: "latin1" })
-		const torrentInfo = getTorrentInfo(file)
-
-    let hashZaSlanje = ""
-    for(let i = 0; i < torrentInfo.infoHash.length; i += 2)
+	const torrentInfo = getTorrentInfo(file)
+  let hashZaSlanje = ""
+  for(let i = 0; i < torrentInfo.infoHash.length; i += 2)
+  {
+    const delic = torrentInfo.infoHash.slice(i, i+2)
+    hashZaSlanje += `%${delic}`
+  }
+  const params = new URLSearchParams({
+    peer_id: 'StringDuzineDvadeset',
+    port: '6881',
+    uploaded: '0',
+    downloaded: '0',
+    left: torrentInfo.length,
+    compact: '1'
+  })
+  const url = torrentInfo.trackerURL + '?' + params.toString() + '&info_hash=' + hashZaSlanje
+  return fetch(url)
+  .then(res => res.arrayBuffer())
+  .then(buffer => {
+    const raw = Buffer.from(buffer).toString("latin1")
+    const response = decodeBencode(raw)
+    const peersBuffer = Buffer.from(response.peers, "latin1")
+    let ips = []
+    for (let i = 0; i < peersBuffer.length; i += 6) 
     {
-      const delic = torrentInfo.infoHash.slice(i, i+2)
-      hashZaSlanje += `%${delic}`
+      const ip = peersBuffer.slice(i, i + 4)
+      const port = peersBuffer.readUInt16BE(i + 4)
+      ips.push(`${ip[0]}.${ip[1]}.${ip[2]}.${ip[3]}:${port}`)
     }
-
-    const params = new URLSearchParams({
-      peer_id: 'StringDuzineDvadeset',
-      port: '6881',
-      uploaded: '0',
-      downloaded: '0',
-      left: torrentInfo.length,
-      compact: '1'
-    })
-
-    const url = torrentInfo.trackerURL + '?' + params.toString() + '&info_hash=' + hashZaSlanje
-    fetch(url)
-    .then(res => res.arrayBuffer())
-    .then(buffer => {
-      const raw = Buffer.from(buffer).toString("latin1")
-      const response = decodeBencode(raw)
-      const peersBuffer = Buffer.from(response.peers, "latin1")
-      let ips = []
-      for (let i = 0; i < peersBuffer.length; i += 6) 
-      {
-        const ip = peersBuffer.slice(i, i + 4)
-        const port = peersBuffer.readUInt16BE(i + 4)
-        ips.push(`${ip[0]}.${ip[1]}.${ip[2]}.${ip[3]}:${port}`)
-      }
-      console.log(ips)
-      return ips
-    })
-    .catch(err => console.log(err))
+    // console.log(ips)
+    return ips
+  })
+  .catch(err => console.log(err))
 }
 
-function main() {
+
+async function peerHandshake()
+{
+  const buff = Buffer.alloc(68)
+  buff.writeUInt8(19, 0)
+  buff.write("BitTorrent protocol", 1, 19, 'utf-8')
+  const file = fs.readFileSync(process.argv[3], { encoding: "latin1" })
+	const torrentInfo = getTorrentInfo(file)
+  buff.write(torrentInfo.infoHash, 28, 'hex')
+  buff.write("44016112453175174050", 48, 'utf-8')
+  //console.log(buff)
+
+  const peerIds = []
+  const ips = await discoverPeers()
+  ips.forEach(ip_port => {
+    const zasebno = ip_port.split(':')
+    
+    const socket = new net.Socket()
+    socket.connect(
+      {
+        host: zasebno[0],
+        port: parseInt(zasebno[1])
+      }, () =>
+      {
+        console.log("Connected!")
+        socket.write(buff);
+      })
+    
+    socket.on('data', (chunk) => {
+      if (chunk.length >= 68) {
+        const pstrlen = chunk.readUInt8(0);
+        if (pstrlen === 19 && chunk.toString('utf8', 1, 20) === 'BitTorrent protocol') {
+          const remoteInfoHash = chunk.slice(28, 48);
+          const remotePeerId = chunk.slice(48, 68);
+          peerIds.push(remotePeerId.toString('hex'))
+          console.log('Valid handshake from peer:', remotePeerId.toString('hex'));
+          socket.destroy()
+        }
+      }
+    });
+  });
+  return 
+}
+
+async function main() {
   const command = process.argv[2];
 
   if (command === "decode") {
@@ -246,8 +290,8 @@ function main() {
     console.log(JSON.stringify(decodeBencode(bencodedValue)));
   } else if (command === "peers") {
 		let ips = []
-    ips = discoverPeers()
-    console.log(ips)
+    ips = await discoverPeers()
+    await peerHandshake()
   }
    else {
     throw new Error(`Unknown command ${command}`);
