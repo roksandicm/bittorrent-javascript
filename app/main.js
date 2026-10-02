@@ -1,4 +1,4 @@
-import process from "node:process"
+import process, { allowedNodeEnvironmentFlags } from "node:process"
 import util from "node:util"
 import fs from "node:fs"
 import bencode from "bencode"
@@ -241,7 +241,8 @@ function discoverPeers()
 
 async function peerHandshake()
 {
-  const buff = Buffer.alloc(68)
+  return new Promise(async (resolve, reject) => {
+    const buff = Buffer.alloc(68)
   buff.writeUInt8(19, 0)
   buff.write("BitTorrent protocol", 1, 19, 'utf-8')
   const file = fs.readFileSync(process.argv[3], { encoding: "latin1" })
@@ -249,11 +250,16 @@ async function peerHandshake()
   buff.write(torrentInfo.infoHash, 28, 'hex')
   buff.write("44016112453175174050", 48, 'utf-8')
   //console.log(buff)
-
+  //let handshakeDone = [false, false, false]
+  let handshakeDone = false;
   const peerIds = []
   const ips = await discoverPeers()
-  ips.forEach(ip_port => {
-    const zasebno = ip_port.split(':')
+
+  console.log(torrentInfo)
+
+  //for(let i = 0; i < ips.length; i++)
+  //{
+    const zasebno = ips[0].split(':')
     
     const socket = new net.Socket()
     socket.connect(
@@ -267,19 +273,62 @@ async function peerHandshake()
       })
     
     socket.on('data', (chunk) => {
-      if (chunk.length >= 68) {
-        const pstrlen = chunk.readUInt8(0);
-        if (pstrlen === 19 && chunk.toString('utf8', 1, 20) === 'BitTorrent protocol') {
-          const remoteInfoHash = chunk.slice(28, 48);
-          const remotePeerId = chunk.slice(48, 68);
-          peerIds.push(remotePeerId.toString('hex'))
-          console.log('Valid handshake from peer:', remotePeerId.toString('hex'));
-          socket.destroy()
+      let peerData = chunk
+      if(!handshakeDone)
+      {
+        const remoteInfoHash = chunk.slice(28, 48);
+        const remotePeerId = chunk.slice(48, 68);
+        peerIds.push(remotePeerId.toString('hex'))
+        console.log('Valid handshake from peer:', remotePeerId.toString('hex'));
+        handshakeDone = true
+        peerData = chunk.slice(68)
+      }
+
+      if(handshakeDone && peerData.length > 0)
+      {
+        if(peerData.readUInt8(4) === 5)
+        {
+          console.log(`Peer data: ${peerData.toString('hex')} NEBITNO`)
+          const prefixBuffer = Buffer.alloc(5)
+          prefixBuffer.writeUint32BE(1, 0)
+          prefixBuffer.writeUint8(2, 4)
+          socket.write(prefixBuffer)
+        }
+
+        if(peerData.readUInt8(4) === 1)
+        {
+          console.log(`Stigao unchoke: ${typeof peerData}`)
+          const reqBuff = Buffer.alloc(17)
+          let maks = 32768
+          for(let i = 0; i < 2; i++)
+          {
+            reqBuff.writeUint32BE(13, 0)
+            reqBuff.writeInt8(6, 4)
+            reqBuff.writeUint32BE(0, 5)
+            reqBuff.writeUint32BE(i * 16384, 9)
+            if(maks % 16384 === 0)
+            {
+              reqBuff.writeUint32BE(16384, 13)
+            }else
+            {
+              reqBuff.writeUint32BE(maks % 16384, 13)
+            }
+            socket.write(reqBuff)
+            maks -= 16384
+          } 
+        }
+
+        if(peerData.readUInt8(4) === 7)
+        {
+          console.log("dosao piece")
+          const data = peerData.slice(5)
+          console.log(peerData)
         }
       }
     });
-  });
-  return 
+  })
+  
+  //};
 }
 
 async function main() {
@@ -289,9 +338,11 @@ async function main() {
     const bencodedValue = process.argv[3];
     console.log(JSON.stringify(decodeBencode(bencodedValue)));
   } else if (command === "peers") {
-		let ips = []
-    ips = await discoverPeers()
-    await peerHandshake()
+    peerHandshake().then(msg =>
+    {
+      console.log("gas")
+    }
+    )
   }
    else {
     throw new Error(`Unknown command ${command}`);
