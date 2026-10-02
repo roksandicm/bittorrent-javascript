@@ -249,19 +249,20 @@ async function peerHandshake()
 	const torrentInfo = getTorrentInfo(file)
   buff.write(torrentInfo.infoHash, 28, 'hex')
   buff.write("44016112453175174050", 48, 'utf-8')
-  //console.log(buff)
-  //let handshakeDone = [false, false, false]
   let handshakeDone = false;
   const peerIds = []
   const ips = await discoverPeers()
-
-  console.log(torrentInfo)
+  let totalLength = torrentInfo.length;
+  const pieceLength = torrentInfo.pieceLength;
 
   //for(let i = 0; i < ips.length; i++)
   //{
+    let recBuffer = Buffer.alloc(0)
+    let brojac = 0
     const zasebno = ips[0].split(':')
-    
+    let payloads = []
     const socket = new net.Socket()
+    let odg = Buffer.alloc(0)
     socket.connect(
       {
         host: zasebno[0],
@@ -279,7 +280,6 @@ async function peerHandshake()
         const remoteInfoHash = chunk.slice(28, 48);
         const remotePeerId = chunk.slice(48, 68);
         peerIds.push(remotePeerId.toString('hex'))
-        console.log('Valid handshake from peer:', remotePeerId.toString('hex'));
         handshakeDone = true
         peerData = chunk.slice(68)
       }
@@ -288,42 +288,64 @@ async function peerHandshake()
       {
         if(peerData.readUInt8(4) === 5)
         {
-          console.log(`Peer data: ${peerData.toString('hex')} NEBITNO`)
           const prefixBuffer = Buffer.alloc(5)
           prefixBuffer.writeUint32BE(1, 0)
           prefixBuffer.writeUint8(2, 4)
           socket.write(prefixBuffer)
-        }
-
-        if(peerData.readUInt8(4) === 1)
+        }else if(peerData.readUInt8(4) === 1)
         {
-          console.log(`Stigao unchoke: ${typeof peerData}`)
           const reqBuff = Buffer.alloc(17)
-          let maks = 32768
-          for(let i = 0; i < 2; i++)
+          const pieceNumber = Math.ceil(torrentInfo.length / (torrentInfo.pieceLength + .0)) 
+          const blocksInPiece = Math.ceil(pieceLength / 16384.0)
+          let j = 0
+          for(let i = 0; i < pieceNumber; i++)
           {
-            reqBuff.writeUint32BE(13, 0)
-            reqBuff.writeInt8(6, 4)
-            reqBuff.writeUint32BE(0, 5)
-            reqBuff.writeUint32BE(i * 16384, 9)
-            if(maks % 16384 === 0)
+            j = 0
+            while(j < blocksInPiece && ((totalLength - 16384) >= 0))
             {
+              reqBuff.writeUint32BE(13, 0)
+              reqBuff.writeInt8(6, 4)
+              reqBuff.writeUint32BE(i, 5)
+              reqBuff.writeUint32BE(j * 16384, 9)
               reqBuff.writeUint32BE(16384, 13)
-            }else
+              socket.write(reqBuff)
+              totalLength -= 16384
+              j++
+              brojac++ 
+            } 
+            
+            if(((totalLength - 16384) < 0) && totalLength > 0)
             {
-              reqBuff.writeUint32BE(maks % 16384, 13)
+              reqBuff.writeUint32BE(13, 0)
+              reqBuff.writeInt8(6, 4)
+              reqBuff.writeUint32BE(i, 5)
+              reqBuff.writeUint32BE(j * 16384, 9)
+              reqBuff.writeUint32BE(totalLength % 16384, 13)
+              socket.write(reqBuff)
+              totalLength -= totalLength % 16384
+              brojac++ 
             }
-            socket.write(reqBuff)
-            maks -= 16384
-          } 
-        }
-
-        if(peerData.readUInt8(4) === 7)
+          }
+        }else
         {
-          console.log("dosao piece")
-          const data = peerData.slice(5)
-          console.log(peerData)
-        }
+          recBuffer = Buffer.concat([recBuffer, peerData])
+          if(recBuffer.length == torrentInfo.length + brojac * 13) // stavljam ovde 13 jer je to overhead za svaku poruku  
+          {                                                        // prefix(4byte) + type(1byte) + index(4byte) + begin(4byte)
+            socket.end()
+            let duzina = 0
+            while(recBuffer.length > 0)
+            {
+              duzina = recBuffer.readInt32BE(0);
+              payloads.push(recBuffer.slice(13, duzina+4))
+              odg = Buffer.concat([odg, recBuffer.slice(13, duzina+4)])
+              recBuffer = recBuffer.slice(duzina+4)
+            }
+            // console.log(odg.length)
+            // payloads.forEach(payloads => {
+            //   console.log(payloads.length)
+            // });
+          }
+        }                                                          
       }
     });
   })
