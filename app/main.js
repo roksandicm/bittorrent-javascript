@@ -5,8 +5,6 @@ import bencode from "bencode"
 import crypto from 'node:crypto'; 
 import { arrayBuffer } from "node:stream/consumers";
 import net from "node:net"
-import Protocol from 'bittorrent-protocol'
-
 
 function encodeBencode(input)
 {
@@ -241,12 +239,12 @@ function discoverPeers()
 
 async function peerHandshake()
 {
-  return new Promise(async (resolve, reject) => {
-    const buff = Buffer.alloc(68)
+  const buff = Buffer.alloc(68)
   buff.writeUInt8(19, 0)
   buff.write("BitTorrent protocol", 1, 19, 'utf-8')
   const file = fs.readFileSync(process.argv[3], { encoding: "latin1" })
 	const torrentInfo = getTorrentInfo(file)
+  console.log(torrentInfo)
   buff.write(torrentInfo.infoHash, 28, 'hex')
   buff.write("44016112453175174050", 48, 'utf-8')
   let handshakeDone = false;
@@ -336,11 +334,37 @@ async function peerHandshake()
             while(recBuffer.length > 0)
             {
               duzina = recBuffer.readInt32BE(0);
-              payloads.push(recBuffer.slice(13, duzina+4))
+              payloads.push(recBuffer.slice(13, duzina+4)) // ovo realno nije potrebno al aj
               odg = Buffer.concat([odg, recBuffer.slice(13, duzina+4)])
               recBuffer = recBuffer.slice(duzina+4)
             }
-            // console.log(odg.length)
+            console.log(odg.length)
+            let pieces = []
+            while(odg.length > 0)
+            {
+              if(odg.length >= pieceLength)
+              {
+                pieces.push(odg.slice(0, pieceLength))
+                odg = odg.slice(pieceLength)
+              }else
+              {
+                const length = odg.length % pieceLength
+                pieces.push(odg.slice(0, length))
+                odg = odg.slice(length)
+              }
+            }
+            console.log(pieces.length)
+            const fd = fs.openSync('output.bin', 'w')
+            for(let k = 0; k < pieces.length; k++)
+            {
+              if(crypto.createHash("sha1").update(pieces[k]).digest("hex") === torrentInfo.pieceHashes[k])
+              {
+                console.log('podudara se')
+              }
+              fs.writeSync(fd, pieces[k])
+              // console.log(crypto.createHash("sha1").update(pieces[k]).digest("hex"))
+            }
+            fs.closeSync(fd)
             // payloads.forEach(payloads => {
             //   console.log(payloads.length)
             // });
@@ -348,8 +372,6 @@ async function peerHandshake()
         }                                                          
       }
     });
-  })
-  
   //};
 }
 
