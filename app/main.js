@@ -1,6 +1,6 @@
 import process, { allowedNodeEnvironmentFlags } from "node:process"
 import util from "node:util"
-import fs from "node:fs"
+import fs, { chownSync } from "node:fs"
 import bencode from "bencode"
 import crypto from 'node:crypto'; 
 import { arrayBuffer } from "node:stream/consumers";
@@ -375,20 +375,136 @@ async function peerHandshake()
   //};
 }
 
-async function main() {
+// MAGNET 
+
+//"magnet:?xt=urn:btih:ad42ce8109f54c99613ce38f9b4d87e70f24a165&dn=magnet1.gif&tr=http%3A%2F%2Fbittorrent-test-tracker.codecrafters.io%2Fannounce"
+
+function magnet_parse(magnetLink)
+{
+  let params = magnetLink.slice(8)
+  const infoHash = params.slice(12, 52)
+  params = params.slice(56)
+  const fileName = params.slice(0, params.indexOf('&'))
+  const tracker = params.slice(params.indexOf('&')+4)
+  let obradjenTracker = ""
+  for(let i = 0; i < tracker.length; i++)
+  {
+    if(tracker[i] !== '%')
+    {
+      obradjenTracker += tracker[i]
+    }else
+    {
+      let heks = tracker.slice(i+1, i+3)
+      obradjenTracker += Buffer.from(heks, 'hex').toString('utf-8')
+      i += 2
+    }
+  }
+  // console.log(`Tracker URL: ${obradjenTracker}`)
+  // console.log(`Info Hash: ${infoHash}`)
+  return {trackerURL: obradjenTracker, infoHash: infoHash}
+}
+
+async function find_magnet_peers()
+{
+  const magnetLink = process.argv[3]
+  const url_hash = magnet_parse(magnetLink)
+
+  let hashZaSlanje = ""
+  for(let i = 0; i < url_hash.infoHash.length; i += 2)
+  {
+    const delic = url_hash.infoHash.slice(i, i+2)
+    hashZaSlanje += `%${delic}`
+  }
+
+  const params = new URLSearchParams({
+    peer_id: 'StringDuzineDvadeset',
+    port: '6881',
+    uploaded: '0',
+    downloaded: '0',
+    left: 999,
+    compact: '1'
+  })
+  const url = url_hash.trackerURL + '?' + params.toString() + '&info_hash=' + hashZaSlanje
+
+  return fetch(url)
+  .then(res => res.arrayBuffer())
+  .then(buffer => {
+    const raw = Buffer.from(buffer).toString("latin1")
+    const response = decodeBencode(raw)
+    const peersBuffer = Buffer.from(response.peers, "latin1")
+    let ips = []
+    for (let i = 0; i < peersBuffer.length; i += 6) 
+    {
+      const ip = peersBuffer.slice(i, i + 4)
+      const port = peersBuffer.readUInt16BE(i + 4)
+      ips.push(`${ip[0]}.${ip[1]}.${ip[2]}.${ip[3]}:${port}`)
+    }
+    return ips
+  })
+  .catch(err => console.log(err))
+}
+
+async function magnet_handshake() {
+  const peers = await find_magnet_peers()
+  const buff = Buffer.alloc(68)
+  const magnetLink = process.argv[3]
+  const parsirani_podaci = magnet_parse(magnetLink)
+  buff.writeUInt8(19, 0)
+  buff.write("BitTorrent protocol", 1, 19, 'utf-8')
+  buff.writeInt8(16, 25)
+  buff.write(parsirani_podaci.infoHash, 28, 'hex')
+  buff.write("44016112453175174050", 48, 'utf-8')
+  const jedanPeer = peers[0].split(':')
+  let handshakeDone = false;
+  const socket = new net.Socket()
+  let peerIds = [] // ovde je niz jer bi inace trebalo biti vise peer-ova, konkretno 3
+
+  socket.connect(
+    {
+      host: jedanPeer[0],
+      port: parseInt(jedanPeer[1])
+    }, ()=> 
+    {
+      console.log(`Connected - IP: ${jedanPeer[0]} PORT: ${parseInt(jedanPeer[1])}`)
+      socket.write(buff)
+    }
+  )
+
+  socket.on('data', (chunk) =>
+  {
+    let peerData = chunk
+    if(!handshakeDone)
+    {
+      if(!handshakeDone)
+      {
+        const remoteInfoHash = chunk.slice(28, 48);
+        const remotePeerId = chunk.slice(48, 68);
+        peerIds.push(remotePeerId.toString('hex'))
+        handshakeDone = true
+        peerData = chunk.slice(68)
+      }
+
+    }
+  })
+
+}
+
+function main() 
+{
   const command = process.argv[2];
 
-  if (command === "decode") {
+  if(command === "decode") 
+  {
     const bencodedValue = process.argv[3];
     console.log(JSON.stringify(decodeBencode(bencodedValue)));
-  } else if (command === "peers") {
-    peerHandshake().then(msg =>
-    {
-      console.log("gas")
-    }
-    )
-  }
-   else {
+  }else if (command === "download") 
+  {
+    peerHandshake()
+  }else if(command === "magnet_parse")
+  {
+    magnet_handshake()
+  }else 
+  {
     throw new Error(`Unknown command ${command}`);
   }
 }
