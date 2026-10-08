@@ -547,11 +547,12 @@ async function magnet_handshake() {
         const metadata_piece_legnth = decodeBencode(payload.toString()).total_size
         const metadata = payload.slice(payload.length - metadata_piece_legnth)
         decodedMetadata = decodeBencode(metadata.toString('latin1'))
+        const piecesBuffer = Buffer.from(decodedMetadata.pieces, "latin1")
 
-        for (let i = 0; i < decodedMetadata.pieces.length; i += 20) 
+        for (let i = 0; i < piecesBuffer.length; i += 20) 
         {
-          const pieceHash = decodedMetadata.pieces.slice(i, i + 20)
-          hashPieces.push(crypto.createHash("sha1").update(pieceHash.toString("hex")).digest("hex"))
+          const pieceHash = piecesBuffer.slice(i, i + 20)
+          hashPieces.push(pieceHash.toString("hex"))
         }
 
         //slanje interested 
@@ -609,7 +610,7 @@ async function magnet_handshake() {
         console.log(`${recBuffer.length} ${decodedMetadata.length + brojac * 13}`)
         if(recBuffer.length == decodedMetadata.length + brojac * 13) // stavljam ovde 13 jer je to overhead za svaku poruku  
         {                                                        // prefix(4byte) + type(1byte) + index(4byte) + begin(4byte)
-          console.log('usao ovde')
+          //console.log('usao ovde')
           socket.end()
           let duzina = 0
           while(recBuffer.length > 0)
@@ -619,7 +620,7 @@ async function magnet_handshake() {
             odg = Buffer.concat([odg, recBuffer.slice(13, duzina+4)])
             recBuffer = recBuffer.slice(duzina+4)
           }
-          console.log(odg.length)
+          //console.log(odg.length)
           let pieces = []
           const pieceLength = decodedMetadata['piece length']
           while(odg.length > 0)
@@ -636,20 +637,23 @@ async function magnet_handshake() {
             }
           }
           
-          // const fd = fs.openSync('output.bin', 'w')
-          // for(let k = 0; k < pieces.length; k++)
-          // {
-          //   if(crypto.createHash("sha1").update(pieces[k]).digest("hex") === torrentInfo.pieceHashes[k])
-          //   {
-          //     console.log('podudara se')
-          //   }
-          //   fs.writeSync(fd, pieces[k])
-          //   // console.log(crypto.createHash("sha1").update(pieces[k]).digest("hex"))
-          // }
-          // fs.closeSync(fd)
-          // payloads.forEach(payloads => {
-          //   console.log(payloads.length)
-          // });
+          const fd = fs.openSync('magnet_output.gif', 'w')
+          for(let k = 0; k < pieces.length; k++)
+          {
+            if(crypto.createHash("sha1").update(pieces[k]).digest("hex") === hashPieces[k])
+            {
+              console.log('podudara se')
+            }else
+            {
+              console.log(`${crypto.createHash("sha1").update(pieces[k]).digest("hex")}\n${hashPieces[k]}\n\n\n`)
+            }
+            fs.writeSync(fd, pieces[k])
+            // console.log(crypto.createHash("sha1").update(pieces[k]).digest("hex"))
+          }
+          fs.closeSync(fd)
+          payloads.forEach(payloads => {
+            console.log(payloads.length)
+          });
         }
       }
     }
