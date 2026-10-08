@@ -462,6 +462,15 @@ async function magnet_handshake() {
   let peerIds = [] // ovde je niz jer bi inace trebalo biti vise peer-ova, konkretno 3
   let podrzavaEkstenzije = false
   let reqObavljen = false
+  let moze_download = false
+  let hashPieces = []
+  let decodedMetadata
+  let dosaoDoKraja = false
+  let recBuffer = Buffer.alloc(0)
+  let payloads = []
+  let odg = Buffer.alloc(0)
+  let gotovo_slanje = false
+  let brojac = 0
 
   socket.connect(
     {
@@ -495,10 +504,11 @@ async function magnet_handshake() {
 
     if(handshakeDone && peerData.length > 0)
     {
-      if(peerData.readInt8(4) === 5)
+      if(peerData.readInt8(4) === 5 && !gotovo_slanje)
       {
         if(podrzavaEkstenzije)
         {
+          //console.log(peerData)
           const dictZaSlanje = {"m":{"ut_metadata": 16}}
           const msg = encodeBencode(dictZaSlanje)
           let extHandshakeMsg = Buffer.alloc(4 + 1 + 1 + msg.length) //prefix + msg id + extension message id + bencoded dictionary
@@ -511,7 +521,7 @@ async function magnet_handshake() {
         }
       }
       
-      if(peerData.length > 0 && peerData.readInt8(4) === 20 && !reqObavljen)
+      if(peerData.length > 0 && peerData.readInt8(4) === 20 && !reqObavljen && !gotovo_slanje)
       {
         const payload = peerData.slice(6)
         const readable_part = payload.toString().slice(0, payload.length-15)
@@ -531,12 +541,116 @@ async function magnet_handshake() {
         reqObavljen = true
       }
 
-      if(peerData.length > 0 && peerData.readInt8(4) === 20 && peerData.readInt8(5) === 16) //ovde 16 jer sam u extension handshake-u poslao 16 za ut_metadata, da sam poslao npr. 22 proveravao bih 22
+      if(peerData.length > 0 && peerData.readInt8(4) === 20 && peerData.readInt8(5) === 16 && !gotovo_slanje) //ovde 16 jer sam u extension handshake-u poslao 16 za ut_metadata, da sam poslao npr. 22 proveravao bih 22
       {
         const payload = peerData.slice(6)
         const metadata_piece_legnth = decodeBencode(payload.toString()).total_size
         const metadata = payload.slice(payload.length - metadata_piece_legnth)
-        console.log(decodeBencode(metadata.toString('latin1')))
+        decodedMetadata = decodeBencode(metadata.toString('latin1'))
+
+        for (let i = 0; i < decodedMetadata.pieces.length; i += 20) 
+        {
+          const pieceHash = decodedMetadata.pieces.slice(i, i + 20)
+          hashPieces.push(crypto.createHash("sha1").update(pieceHash.toString("hex")).digest("hex"))
+        }
+
+        //slanje interested 
+        const buffZaSlanje = Buffer.alloc(5)
+        buffZaSlanje.writeInt32BE(1, 0)
+        buffZaSlanje.writeInt8(2, 4)
+        socket.write(buffZaSlanje)
+        //console.log(buffZaSlanje)
+      }
+
+      if(peerData.length > 0 && peerData.readInt8(4) === 1 && !gotovo_slanje)
+      { 
+        console.log(decodedMetadata)
+        let totalLength = decodedMetadata.length
+        const pieceLength = decodedMetadata['piece length']
+        const reqBuff = Buffer.alloc(17)
+        const pieceNumber = Math.ceil(totalLength / (pieceLength + .0)) 
+        const blocksInPiece = Math.ceil(pieceLength / 16384.0)
+        let j = 0
+        for(let i = 0; i < pieceNumber; i++)
+        {
+          j = 0
+          while(j < blocksInPiece && ((totalLength - 16384) >= 0))
+          {
+            reqBuff.writeUint32BE(13, 0)
+            reqBuff.writeInt8(6, 4)
+            reqBuff.writeUint32BE(i, 5)
+            reqBuff.writeUint32BE(j * 16384, 9)
+            reqBuff.writeUint32BE(16384, 13)
+            socket.write(reqBuff)
+            totalLength -= 16384
+            j++
+            brojac++ 
+          } 
+          
+          if(((totalLength - 16384) < 0) && totalLength > 0)
+          {
+            reqBuff.writeUint32BE(13, 0)
+            reqBuff.writeInt8(6, 4)
+            reqBuff.writeUint32BE(i, 5)
+            reqBuff.writeUint32BE(j * 16384, 9)
+            reqBuff.writeUint32BE(totalLength % 16384, 13)
+            socket.write(reqBuff)
+            totalLength -= totalLength % 16384
+            brojac++ 
+          }
+        }
+        gotovo_slanje = true
+        peerData = peerData.slice(peerData.readUInt32BE(0) + 4)
+      }
+
+      if(peerData.length > 0 && gotovo_slanje)
+      {
+        recBuffer = Buffer.concat([recBuffer, peerData])
+        console.log(`${recBuffer.length} ${decodedMetadata.length + brojac * 13}`)
+        if(recBuffer.length == decodedMetadata.length + brojac * 13) // stavljam ovde 13 jer je to overhead za svaku poruku  
+        {                                                        // prefix(4byte) + type(1byte) + index(4byte) + begin(4byte)
+          console.log('usao ovde')
+          socket.end()
+          let duzina = 0
+          while(recBuffer.length > 0)
+          {
+            duzina = recBuffer.readInt32BE(0);
+            payloads.push(recBuffer.slice(13, duzina+4)) // ovo realno nije potrebno al aj
+            odg = Buffer.concat([odg, recBuffer.slice(13, duzina+4)])
+            recBuffer = recBuffer.slice(duzina+4)
+          }
+          console.log(odg.length)
+          let pieces = []
+          const pieceLength = decodedMetadata['piece length']
+          while(odg.length > 0)
+          {
+            if(odg.length >= pieceLength)
+            {
+              pieces.push(odg.slice(0, pieceLength))
+              odg = odg.slice(pieceLength)
+            }else
+            {
+              const length = odg.length % pieceLength
+              pieces.push(odg.slice(0, length))
+              odg = odg.slice(length)
+            }
+          }
+          
+          // const fd = fs.openSync('output.bin', 'w')
+          // for(let k = 0; k < pieces.length; k++)
+          // {
+          //   if(crypto.createHash("sha1").update(pieces[k]).digest("hex") === torrentInfo.pieceHashes[k])
+          //   {
+          //     console.log('podudara se')
+          //   }
+          //   fs.writeSync(fd, pieces[k])
+          //   // console.log(crypto.createHash("sha1").update(pieces[k]).digest("hex"))
+          // }
+          // fs.closeSync(fd)
+          // payloads.forEach(payloads => {
+          //   console.log(payloads.length)
+          // });
+        }
       }
     }
   })
