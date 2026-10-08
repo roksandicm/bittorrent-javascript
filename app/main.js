@@ -444,6 +444,8 @@ async function find_magnet_peers()
   .catch(err => console.log(err))
 }
 
+
+// node app/main.js magnet_parse "magnet:?xt=urn:btih:ad42ce8109f54c99613ce38f9b4d87e70f24a165&dn=magnet1.gif&tr=http%3A%2F%2Fbittorrent-test-tracker.codecrafters.io%2Fannounce"
 async function magnet_handshake() {
   const peers = await find_magnet_peers()
   const buff = Buffer.alloc(68)
@@ -458,6 +460,8 @@ async function magnet_handshake() {
   let handshakeDone = false;
   const socket = new net.Socket()
   let peerIds = [] // ovde je niz jer bi inace trebalo biti vise peer-ova, konkretno 3
+  let podrzavaEkstenzije = false
+  let reqObavljen = false
 
   socket.connect(
     {
@@ -473,17 +477,67 @@ async function magnet_handshake() {
   socket.on('data', (chunk) =>
   {
     let peerData = chunk
+  
     if(!handshakeDone)
     {
-      if(!handshakeDone)
+      // console.log(peerData)
+      const remoteInfoHash = chunk.slice(28, 48);
+      const remotePeerId = chunk.slice(48, 68);
+      peerIds.push(remotePeerId.toString('hex'))
+      console.log(`Peer ID: ${remotePeerId.toString('hex')}`)
+      handshakeDone = true
+      if(peerData.readInt8(25) === 16)
       {
-        const remoteInfoHash = chunk.slice(28, 48);
-        const remotePeerId = chunk.slice(48, 68);
-        peerIds.push(remotePeerId.toString('hex'))
-        handshakeDone = true
-        peerData = chunk.slice(68)
+        podrzavaEkstenzije = true
+      }
+      peerData = chunk.slice(68)
+    }
+
+    if(handshakeDone && peerData.length > 0)
+    {
+      if(peerData.readInt8(4) === 5)
+      {
+        if(podrzavaEkstenzije)
+        {
+          const dictZaSlanje = {"m":{"ut_metadata": 16}}
+          const msg = encodeBencode(dictZaSlanje)
+          let extHandshakeMsg = Buffer.alloc(4 + 1 + 1 + msg.length) //prefix + msg id + extension message id + bencoded dictionary
+          extHandshakeMsg.writeUint32BE(2 + msg.length, 0)
+          extHandshakeMsg.writeInt8(20, 4)
+          extHandshakeMsg.writeInt8(0, 5)
+          extHandshakeMsg.write(msg, 6)
+          socket.write(extHandshakeMsg)
+          peerData = peerData.slice(peerData.readInt32BE(0)+4)
+        }
+      }
+      
+      if(peerData.length > 0 && peerData.readInt8(4) === 20 && !reqObavljen)
+      {
+        const payload = peerData.slice(6)
+        const readable_part = payload.toString().slice(0, payload.length-15)
+        const rec_ext_msg = decodeBencode(readable_part+'e')
+        console.log(rec_ext_msg)
+        console.log(`Peer Metadata Extension ID: ${rec_ext_msg.m.ut_metadata}`)
+        //console.log(`${payload[payload.length-2]}.${payload[payload.length-3]}.${payload[payload.length-4]}.${payload[payload.length-5]}`) ovo je your_ip ako zatreba posle
+        
+        //slanje req msg-a
+        const dictZaSlanje = encodeBencode({'msg_type': 0, 'piece': 0})
+        const buffZaSlanje = Buffer.alloc(4 + 1 + 1 + dictZaSlanje.length)
+        buffZaSlanje.writeInt32BE(2 + dictZaSlanje.length, 0)
+        buffZaSlanje.writeInt8(20, 4)
+        buffZaSlanje.writeInt8(parseInt(rec_ext_msg.m.ut_metadata), 5)
+        buffZaSlanje.write(dictZaSlanje, 6)
+        socket.write(buffZaSlanje)
+        reqObavljen = true
       }
 
+      if(peerData.length > 0 && peerData.readInt8(4) === 20 && peerData.readInt8(5) === 16) //ovde 16 jer sam u extension handshake-u poslao 16 za ut_metadata, da sam poslao npr. 22 proveravao bih 22
+      {
+        const payload = peerData.slice(6)
+        const metadata_piece_legnth = decodeBencode(payload.toString()).total_size
+        const metadata = payload.slice(payload.length - metadata_piece_legnth)
+        console.log(decodeBencode(metadata.toString('latin1')))
+      }
     }
   })
 
